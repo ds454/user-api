@@ -99,10 +99,13 @@ public class AddUserService extends AddUserServiceImplBase {
 
         switch (steamResponse.getResultCase()) {
             case PROBLEM -> {
-                // The Steam service already classified it (InvalidSteamID, SteamAccountIsPrivate, ...).
+                // The Steam service already classified it (InvalidSteamID, SteamAccountIsPrivate, ...)
+                // ...but did not set the field, since it does not know who is sending the request.
+                // The downstream service sets the message, the caller sets the field.
                 log.info("Steam validation problem: {}", steamResponse.getProblem().getProblem());
-                responseObserver.onNext(AddUserResponse.newBuilder().setProblem(steamResponse.getProblem()).build());
-                responseObserver.onCompleted();
+                GrpcUtils.sendProblem(responseObserver, ProblemType.InvalidInput, steamResponse.getProblem().getMessage(),
+                        "steamAccountId",
+                        problem -> AddUserResponse.newBuilder().setProblem(problem).build());
                 return;
             }
             case STEAM_USER_INFO -> {
