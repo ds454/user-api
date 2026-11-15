@@ -103,8 +103,7 @@ public class AddUserService extends AddUserServiceImplBase {
                 // ...but did not set the field, since it does not know who is sending the request.
                 // The downstream service sets the message, the caller sets the field.
                 log.info("Steam validation problem: {}", steamResponse.getProblem().getProblem());
-                GrpcUtils.sendProblem(responseObserver, ProblemType.InvalidInput, steamResponse.getProblem().getMessage(),
-                        "steamAccountId",
+                GrpcUtils.sendProblem(responseObserver, ProblemType.InvalidInput, "steamAccountId", steamResponse.getProblem().getMessage(),
                         problem -> AddUserResponse.newBuilder().setProblem(problem).build());
                 return;
             }
