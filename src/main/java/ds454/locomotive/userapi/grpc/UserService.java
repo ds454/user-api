@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import ds454.locomotive.userapi.repository.UserRepository;
@@ -19,6 +20,8 @@ import ds454.locomotive.generated.grpc.GetThisUserRequest;
 import ds454.locomotive.generated.grpc.GetThisUserResponse;
 import ds454.locomotive.generated.grpc.GetUserRequest;
 import ds454.locomotive.generated.grpc.GetUserResponse;
+import ds454.locomotive.generated.grpc.SearchForUserRequest;
+import ds454.locomotive.generated.grpc.SearchForUserResponse;
 import ds454.locomotive.generated.grpc.LocomotiveUserInformation;
 import ds454.locomotive.generated.grpc.RemoveFriendRequest;
 import ds454.locomotive.generated.grpc.RemoveFriendResponse;
@@ -43,11 +46,22 @@ public class UserService extends UserServiceImplBase {
     // This is how Java interacts with the SQL part of the database.
     private final UserRepository userRepo;
     
-    private final ManagedChannel steamChannel =
-        ManagedChannelBuilder.forAddress("steam-service", 50051).usePlaintext().build();
-
+    private final ManagedChannel steamChannel = ManagedChannelBuilder.forAddress("steam-service", 
+        Integer.valueOf(System.getenv().get("STEAM_SERVICE_PORT"))).usePlaintext().build();
+    // Use a managed channel with a stub.
     private final SteamServiceGrpc.SteamServiceBlockingStub steamStub =
-        SteamServiceGrpc.newBlockingStub(steamChannel);
+    SteamServiceGrpc.newBlockingStub(steamChannel);
+    
+    // TODO: add Managed Channel to delete a user from games
+    private final ManagedChannel gameChannel = ManagedChannelBuilder.forAddress("game-api", 
+            Integer.valueOf(System.getenv().get("GAME_SERVICE_PORT"))).usePlaintext().build();
+    // Stub to use managed channel
+    
+    // TODO: add Managed Channel to delete a user from competitions
+    private final ManagedChannel competitionChannel = ManagedChannelBuilder.forAddress("competition", 
+        Integer.valueOf(System.getenv().get("COMPETITION_SERVICE_PORT"))).usePlaintext().build();
+    // Stub that uses this managed channel
+
 
     public UserService(UserRepository userRepo) {
         this.userRepo = userRepo;
@@ -111,6 +125,44 @@ public class UserService extends UserServiceImplBase {
         
         responseObserver.onNext(GetThisUserResponse.newBuilder().setUserInfo(info).build());
         responseObserver.onCompleted();
+    }
+    
+    // Given query, string that should be a username.
+    // Responds with: a list of no more than 50 users with similar usernames.
+    // OR a problem if the username was malformed.
+    @Override
+    @Transactional 
+    public void searchForUser(SearchForUserRequest request, StreamObserver<SearchForUserResponse> responseObserver) {
+        
+        String query = request.getQuery().strip();
+        
+        // Validate input: Maximum length of a Steam username is 32 characters. Length includes terminator?
+        if (query.isBlank()) {
+            GrpcUtils.sendProblem(responseObserver, ProblemType.InvalidInput, "query", "Search query is required",
+                    problem -> SearchForUserResponse.newBuilder().setProblem(problem).build());
+            return;
+        }
+        if (query.length() > 32) {
+            GrpcUtils.sendProblem(responseObserver, ProblemType.InvalidInput, "query", "Search query must be no more than 32 characters",
+                    problem -> SearchForUserResponse.newBuilder().setProblem(problem).build());
+            return;
+        }
+        
+        // Query the userRepo as a LIKE query to get Users with a similar username.
+        var results = userRepo.findByUsernameContainingIgnoreCase(query, PageRequest.of(0, 50)).stream()
+                .map(user -> LocomotiveUserInformation.newBuilder().setUsername(user.getUsername())
+                .setSteamAccountName(user.getSteamAccountName()).setSteamAccountId(user.getSteamAccountId())
+                .build()).toList();
+                
+        if (results.size() > 0) {
+            responseObserver.onNext(SearchForUserResponse.newBuilder().setQueryFoundUser(true).addAllQueryResults(results).build());
+        } else {
+            responseObserver.onNext(SearchForUserResponse.newBuilder().setQueryFoundUser(false).addAllQueryResults(results).build());
+        }
+        
+        
+        responseObserver.onCompleted();
+        
     }
     
     @Override
@@ -235,7 +287,6 @@ public class UserService extends UserServiceImplBase {
     
     @Override 
     public void deleteAccount(DeleteAccountRequest request, StreamObserver<DeleteAccountResponse> responseObserver) {
-        // TODO: The procedure to validate a user is repeated in every method. Place it in a helper method.
         // Retrieve UUID from request body
         UUID uuid = UUID.fromString(HeaderInterceptor.UserUuid.get());
         var userFromRepo = userRepo.findById(uuid);
@@ -257,6 +308,11 @@ public class UserService extends UserServiceImplBase {
         // Delete the user
         User user = userFromRepo.get();
         userRepo.delete(user);
+        
+        // TODO: Call managed channel to Games to delete from there. See AddUserService for an example.
+        
+        
+        // TODO: Call managed channel to Competitions to delete from there.
         
         // Construct and send response
         var result = DeleteAccountResponse.newBuilder().setGoodByeMessage("Steam on, " + username + ".");

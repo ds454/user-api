@@ -8,6 +8,8 @@ import ds454.locomotive.generated.grpc.SteamServiceGrpc;
 import ds454.locomotive.userapi.model.User;
 import ds454.locomotive.userapi.repository.UserRepository;
 import ds454.locomotive.userapi.spring.BeanProvider;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
 import io.grpc.stub.StreamObserver;
 
 import ds454.locomotive.generated.grpc.ValidateCredentialRequest;
@@ -35,7 +37,7 @@ public class InternalUserService extends InternalUserServiceImplBase {
     // Interact with the Steam Service to validate account creation
     private final SteamServiceGrpc.SteamServiceBlockingStub steamStub =
         BeanProvider.getBean(SteamServiceGrpc.SteamServiceBlockingStub.class);
-    
+        
         /**        (non-Javadoc)
          * Validates a set of credentials provided by the authentication service.
          * It ensures they correctly refer to a valid user that can log in.

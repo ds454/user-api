@@ -33,7 +33,7 @@ public class AddUserService extends AddUserServiceImplBase {
     UserRepository userRepo = BeanProvider.getBean(UserRepository.class);
     
     private final ManagedChannel steamChannel =
-        ManagedChannelBuilder.forAddress("steam-service", 50051).usePlaintext().build();
+        ManagedChannelBuilder.forAddress("steam-service", Integer.valueOf(System.getenv().get("STEAM_SERVICE_PORT"))).usePlaintext().build();
 
     private final SteamServiceGrpc.SteamServiceBlockingStub steamStub =
         SteamServiceGrpc.newBlockingStub(steamChannel);
