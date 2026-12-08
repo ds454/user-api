@@ -335,10 +335,13 @@ public class UserService extends UserServiceImplBase {
             responseObserver.onCompleted();
             return;
         }
+        log.info("Deleted {} from Games database.", username);
+        
+        // TODO: Call managed channel to Competitions to delete from there.
 
         userRepo.delete(user);
         
-        // TODO: Call managed channel to Competitions to delete from there.
+        
         
         // Construct and send response
         var result = DeleteAccountResponse.newBuilder().setGoodByeMessage("Steam on, " + username + ".");
