@@ -1,6 +1,7 @@
 package ds454.locomotive.userapi.grpc;
 
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,12 +11,15 @@ import org.springframework.stereotype.Component;
 import ds454.locomotive.userapi.repository.UserRepository;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
 import org.springframework.transaction.annotation.Transactional;
 import ds454.locomotive.generated.grpc.AddFriendRequest;
 import ds454.locomotive.generated.grpc.AddFriendResponse;
 import ds454.locomotive.generated.grpc.DeleteAccountRequest;
 import ds454.locomotive.generated.grpc.DeleteAccountResponse;
+import ds454.locomotive.generated.grpc.DeleteUserDataRequest;
+import ds454.locomotive.generated.grpc.DeleteUserDataResponse;
 import ds454.locomotive.generated.grpc.GetThisUserRequest;
 import ds454.locomotive.generated.grpc.GetThisUserResponse;
 import ds454.locomotive.generated.grpc.GetUserRequest;
@@ -26,6 +30,7 @@ import ds454.locomotive.generated.grpc.LocomotiveUserInformation;
 import ds454.locomotive.generated.grpc.RemoveFriendRequest;
 import ds454.locomotive.generated.grpc.RemoveFriendResponse;
 import ds454.locomotive.generated.grpc.SteamServiceGrpc;
+import ds454.locomotive.generated.grpc.UserDataServiceGrpc;
 import ds454.locomotive.generated.grpc.UserServiceGrpc.UserServiceImplBase;
 import ds454.locomotive.generated.grpc.UpdateUserRequest;
 import ds454.locomotive.generated.grpc.UpdateUserResponse;
@@ -52,10 +57,10 @@ public class UserService extends UserServiceImplBase {
     private final SteamServiceGrpc.SteamServiceBlockingStub steamStub =
     SteamServiceGrpc.newBlockingStub(steamChannel);
     
-    // TODO: add Managed Channel to delete a user from games
     private final ManagedChannel gameChannel = ManagedChannelBuilder.forAddress("game-api", 
             Integer.valueOf(System.getenv().get("GAME_SERVICE_PORT"))).usePlaintext().build();
-    // Stub to use managed channel
+    private final UserDataServiceGrpc.UserDataServiceBlockingStub gameStub =
+        UserDataServiceGrpc.newBlockingStub(gameChannel);
     
     // TODO: add Managed Channel to delete a user from competitions
     private final ManagedChannel competitionChannel = ManagedChannelBuilder.forAddress("competition", 
@@ -70,7 +75,6 @@ public class UserService extends UserServiceImplBase {
     @Override
     @Transactional
     public void getUser(GetUserRequest request, StreamObserver<GetUserResponse> responseObserver) {
-        // TODO: logging
         // Retrieve UUID from request body
         String bodyUuid = request.getUuid();
         var userFromRepo = userRepo.findById(UUID.fromString(bodyUuid));
@@ -89,11 +93,13 @@ public class UserService extends UserServiceImplBase {
             .newBuilder()
             // Add the friend uuids to the response
             .addAllFriendIds(user.getFriends().stream().map(uuid -> uuid.toString()).toList())
+            .setUuid(user.getId().toString())
             .setUsername(user.getUsername())
             .setSteamAccountName(user.getSteamAccountName())
             .setSteamAccountId(user.getSteamAccountId())
             .build();
-        
+        log.info("Returned info for user {}.", user.getUsername());
+    
         responseObserver.onNext(GetUserResponse.newBuilder().setUserInfo(info).build());
         responseObserver.onCompleted();
     }
@@ -101,7 +107,6 @@ public class UserService extends UserServiceImplBase {
     @Override
     @Transactional
     public void getThisUser(GetThisUserRequest request, StreamObserver<GetThisUserResponse> responseObserver) {
-        // TODO: logging
         // Retrieve UUID from request body
         UUID uuid = UUID.fromString(HeaderInterceptor.UserUuid.get());
         var userFromRepo = userRepo.findById(uuid);
@@ -118,10 +123,12 @@ public class UserService extends UserServiceImplBase {
         // Build response from user data
         var info = LocomotiveUserInformation.newBuilder()
             .addAllFriendIds(user.getFriends().stream().map(Uuid -> Uuid.toString()).toList())
+            .setUuid(user.getId().toString())
             .setUsername(user.getUsername())
             .setSteamAccountName(user.getSteamAccountName())
             .setSteamAccountId(user.getSteamAccountId())
             .build();
+        log.info("Returned info for user {}.", user.getUsername());
         
         responseObserver.onNext(GetThisUserResponse.newBuilder().setUserInfo(info).build());
         responseObserver.onCompleted();
@@ -150,9 +157,11 @@ public class UserService extends UserServiceImplBase {
         
         // Query the userRepo as a LIKE query to get Users with a similar username.
         var results = userRepo.findByUsernameContainingIgnoreCase(query, PageRequest.of(0, 50)).stream()
-                .map(user -> LocomotiveUserInformation.newBuilder().setUsername(user.getUsername())
+                .map(user -> LocomotiveUserInformation.newBuilder().setUuid(user.getId().toString()).setUsername(user.getUsername())
                 .setSteamAccountName(user.getSteamAccountName()).setSteamAccountId(user.getSteamAccountId())
                 .build()).toList();
+                
+        log.info("Found {} users with query {}.", results.size(), query);
                 
         if (results.size() > 0) {
             responseObserver.onNext(SearchForUserResponse.newBuilder().setQueryFoundUser(true).addAllQueryResults(results).build());
@@ -168,7 +177,6 @@ public class UserService extends UserServiceImplBase {
     @Override
     @Transactional 
     public void addFriend(AddFriendRequest request, StreamObserver<AddFriendResponse> responseObserver) {
-        // TODO: logging
         // Get user requesting a new friend
         UUID uuid = UUID.fromString(HeaderInterceptor.UserUuid.get());
         var userFromRepo = userRepo.findById(uuid);
@@ -218,6 +226,7 @@ public class UserService extends UserServiceImplBase {
             }
             responseBuilder.addFriendIds(friendId.toString());
         }
+        log.info("{} and {} are now friends.", user.getUsername(), friend.getUsername());
 
         responseObserver.onNext(responseBuilder.build());
         responseObserver.onCompleted();
@@ -227,9 +236,6 @@ public class UserService extends UserServiceImplBase {
     @Override
     @Transactional 
     public void removeFriend(RemoveFriendRequest request, StreamObserver<RemoveFriendResponse> responseObserver) {
-        // TODO: logging. Consider handling exceptions for malformed UUIDs/validating UUIDs before using.
-        // Exceptions are undesirable in the output log, no?
-        
         // Get user requesting to remove a friend
         UUID uuid = UUID.fromString(HeaderInterceptor.UserUuid.get());
         var userFromRepo = userRepo.findById(uuid);
@@ -280,6 +286,8 @@ public class UserService extends UserServiceImplBase {
             }
             responseBuilder.addFriendIds(friendId.toString());
         }
+        
+        log.info("{} and {} are no longer friends.", user.getUsername(), friend.getUsername());
 
         responseObserver.onNext(responseBuilder.build());
         responseObserver.onCompleted();
@@ -300,23 +308,43 @@ public class UserService extends UserServiceImplBase {
             return;
         }
         
-        String username = request.getUsername();
         
         // Why is this debug instead of info?
         log.debug("Received delete account request from user {}", uuid);
         
-        // Delete the user
         User user = userFromRepo.get();
+        String username = user.getUsername();
+
+        DeleteUserDataResponse gameResponse;
+        try {
+            gameResponse = gameStub.withDeadlineAfter(5, TimeUnit.SECONDS).deleteUserData(
+                DeleteUserDataRequest.newBuilder().setUserId(uuid.toString()).build());
+        } catch (StatusRuntimeException e) {
+            log.warn("Games service delete call failed: {}", e.getStatus());
+            GrpcUtils.sendProblem(responseObserver, ProblemType.ServerError, null,
+                "Could not reach the Games service",
+                problem -> DeleteAccountResponse.newBuilder().setProblem(problem).build());
+            return;
+        }
+
+        if (gameResponse.hasProblem()) {
+            log.warn("Games service could not delete data for user {}: {}", uuid,
+                gameResponse.getProblem().getMessage());
+            responseObserver.onNext(
+                DeleteAccountResponse.newBuilder().setProblem(gameResponse.getProblem()).build());
+            responseObserver.onCompleted();
+            return;
+        }
+
         userRepo.delete(user);
-        
-        // TODO: Call managed channel to Games to delete from there. See AddUserService for an example.
-        
         
         // TODO: Call managed channel to Competitions to delete from there.
         
         // Construct and send response
         var result = DeleteAccountResponse.newBuilder().setGoodByeMessage("Steam on, " + username + ".");
-
+        
+        log.info("Deleted user " + username + ".");
+        
         responseObserver.onNext(result.build());
         responseObserver.onCompleted();
     }
@@ -354,6 +382,7 @@ public class UserService extends UserServiceImplBase {
         // 5. Return the new user's information. A brand-new user has no friends.
         var info = LocomotiveUserInformation
             .newBuilder()
+            .setUuid(user.getId().toString())
             .setUsername(user.getUsername())
             .setSteamAccountName(user.getSteamAccountName())
             .setSteamAccountId(user.getSteamAccountId())
