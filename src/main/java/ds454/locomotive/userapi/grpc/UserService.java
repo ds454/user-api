@@ -51,19 +51,19 @@ public class UserService extends UserServiceImplBase {
     // This is how Java interacts with the SQL part of the database.
     private final UserRepository userRepo;
     
-    private final ManagedChannel steamChannel = ManagedChannelBuilder.forAddress("steam-service", 
+    private final ManagedChannel steamChannel = ManagedChannelBuilder.forAddress(System.getenv("STEAM_SERVICE_HOST"), 
         Integer.valueOf(System.getenv().get("STEAM_SERVICE_PORT"))).usePlaintext().build();
     // Use a managed channel with a stub.
     private final SteamServiceGrpc.SteamServiceBlockingStub steamStub =
     SteamServiceGrpc.newBlockingStub(steamChannel);
     
-    private final ManagedChannel gameChannel = ManagedChannelBuilder.forAddress("game-api", 
+    private final ManagedChannel gameChannel = ManagedChannelBuilder.forAddress(System.getenv("GAME_SERVICE_HOST"), 
             Integer.valueOf(System.getenv().get("GAME_SERVICE_PORT"))).usePlaintext().build();
     private final UserDataServiceGrpc.UserDataServiceBlockingStub gameStub =
         UserDataServiceGrpc.newBlockingStub(gameChannel);
     
     // TODO: add Managed Channel to delete a user from competitions
-    private final ManagedChannel competitionChannel = ManagedChannelBuilder.forAddress("competition", 
+    private final ManagedChannel competitionChannel = ManagedChannelBuilder.forAddress(System.getenv("COMPETITION_SERVICE_HOST"), 
         Integer.valueOf(System.getenv().get("COMPETITION_SERVICE_PORT"))).usePlaintext().build();
     // Stub that uses this managed channel
 
