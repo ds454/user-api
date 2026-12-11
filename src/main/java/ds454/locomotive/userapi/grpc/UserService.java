@@ -16,6 +16,8 @@ import io.grpc.stub.StreamObserver;
 import org.springframework.transaction.annotation.Transactional;
 import ds454.locomotive.generated.grpc.AddFriendRequest;
 import ds454.locomotive.generated.grpc.AddFriendResponse;
+import ds454.locomotive.generated.grpc.AuthDeleteUserRequest;
+import ds454.locomotive.generated.grpc.AuthDeleteUserResponse;
 import ds454.locomotive.generated.grpc.DeleteAccountRequest;
 import ds454.locomotive.generated.grpc.DeleteAccountResponse;
 import ds454.locomotive.generated.grpc.DeleteUserDataRequest;
@@ -27,11 +29,15 @@ import ds454.locomotive.generated.grpc.GetUserResponse;
 import ds454.locomotive.generated.grpc.SearchForUserRequest;
 import ds454.locomotive.generated.grpc.SearchForUserResponse;
 import ds454.locomotive.generated.grpc.LocomotiveUserInformation;
+import ds454.locomotive.generated.grpc.InternalAuthGrpc;
 import ds454.locomotive.generated.grpc.RemoveFriendRequest;
 import ds454.locomotive.generated.grpc.RemoveFriendResponse;
 import ds454.locomotive.generated.grpc.SteamServiceGrpc;
 import ds454.locomotive.generated.grpc.UserDataServiceGrpc;
 import ds454.locomotive.generated.grpc.UserServiceGrpc.UserServiceImplBase;
+import ds454.locomotive.generated.grpc.competition.CompetitionDeleteUserRequest;
+import ds454.locomotive.generated.grpc.competition.CompetitionDeleteUserResponse;
+import ds454.locomotive.generated.grpc.competition.InternalCompetitionServiceGrpc;
 import ds454.locomotive.generated.grpc.UpdateUserRequest;
 import ds454.locomotive.generated.grpc.UpdateUserResponse;
 import ds454.locomotive.userapi.model.User;
@@ -58,15 +64,21 @@ public class UserService extends UserServiceImplBase {
     SteamServiceGrpc.newBlockingStub(steamChannel);
     
     private final ManagedChannel gameChannel = ManagedChannelBuilder.forAddress(System.getenv("GAME_SERVICE_HOST"), 
-            Integer.valueOf(System.getenv().get("GAME_SERVICE_PORT"))).usePlaintext().build();
+        Integer.valueOf(System.getenv().get("GAME_SERVICE_PORT"))).usePlaintext().build();
     private final UserDataServiceGrpc.UserDataServiceBlockingStub gameStub =
         UserDataServiceGrpc.newBlockingStub(gameChannel);
     
-    // TODO: add Managed Channel to delete a user from competitions
+    // Managed Channel to delete a user from competitions
     private final ManagedChannel competitionChannel = ManagedChannelBuilder.forAddress(System.getenv("COMPETITION_SERVICE_HOST"), 
         Integer.valueOf(System.getenv().get("COMPETITION_SERVICE_PORT"))).usePlaintext().build();
     // Stub that uses this managed channel
-
+    private final InternalCompetitionServiceGrpc.InternalCompetitionServiceBlockingStub compStub = 
+        InternalCompetitionServiceGrpc.newBlockingStub(competitionChannel);
+    
+    private final ManagedChannel authChannel = ManagedChannelBuilder.forAddress(System.getenv("AUTH_SERVICE_HOST"),
+        Integer.valueOf(System.getenv().get("AUTH_SERVICE_PORT"))).usePlaintext().build();
+    private final InternalAuthGrpc.InternalAuthBlockingStub authStub =
+        InternalAuthGrpc.newBlockingStub(authChannel);
 
     public UserService(UserRepository userRepo) {
         this.userRepo = userRepo;
@@ -308,13 +320,35 @@ public class UserService extends UserServiceImplBase {
             return;
         }
         
-        
-        // Why is this debug instead of info?
         log.debug("Received delete account request from user {}", uuid);
         
         User user = userFromRepo.get();
         String username = user.getUsername();
+        
+        // Delete the user from Competitions.
+        CompetitionDeleteUserResponse compResponse;
+        try {
+            compResponse = compStub.withDeadlineAfter(5, TimeUnit.SECONDS).deleteUser(
+                CompetitionDeleteUserRequest.newBuilder().setUserUuid(uuid.toString()).build());
+        } catch (StatusRuntimeException e) {
+            log.warn("Competition service delete call failed: {}", e.getStatus());
+            GrpcUtils.sendProblem(responseObserver, ProblemType.ServerError, null,
+                "Could not reach the Competition service",
+                problem -> DeleteAccountResponse.newBuilder().setProblem(problem).build());
+            return;
+        }
 
+        if (compResponse.hasProblem()) {
+            log.warn("Competition service could not delete data for user {}: {}", uuid,
+                compResponse.getProblem().getMessage());
+            responseObserver.onNext(
+                DeleteAccountResponse.newBuilder().setProblem(compResponse.getProblem()).build());
+            responseObserver.onCompleted();
+            return;
+        }
+        log.info("Deleted {} from Competition database.", username);
+        
+        // Delete the user from the Games database.
         DeleteUserDataResponse gameResponse;
         try {
             gameResponse = gameStub.withDeadlineAfter(5, TimeUnit.SECONDS).deleteUserData(
@@ -337,7 +371,28 @@ public class UserService extends UserServiceImplBase {
         }
         log.info("Deleted {} from Games database.", username);
         
-        // TODO: Call managed channel to Competitions to delete from there.
+        // Call auth to log the user out.
+        AuthDeleteUserResponse authResponse;
+        try {
+            authResponse = authStub.withDeadlineAfter(5, TimeUnit.SECONDS).authDeleteUser(
+                AuthDeleteUserRequest.newBuilder().setUserUuid(uuid.toString()).build());
+        } catch (StatusRuntimeException e) {
+            log.warn("Auth service user deletion call failed: {}", e.getStatus());
+            GrpcUtils.sendProblem(responseObserver, ProblemType.ServerError, null,
+                "Could not reach the Auth service",
+                problem -> DeleteAccountResponse.newBuilder().setProblem(problem).build());
+            return;
+        }
+
+        if (authResponse.hasProblem()) {
+            log.warn("Auth service could not delete user {}: {}", uuid,
+                authResponse.getProblem().getMessage());
+            responseObserver.onNext(
+                DeleteAccountResponse.newBuilder().setProblem(authResponse.getProblem()).build());
+            responseObserver.onCompleted();
+            return;
+        }
+        log.info("Signed {} out from Auth service.", username);
 
         userRepo.delete(user);
         
