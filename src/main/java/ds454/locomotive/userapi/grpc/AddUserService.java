@@ -33,7 +33,7 @@ public class AddUserService extends AddUserServiceImplBase {
     UserRepository userRepo = BeanProvider.getBean(UserRepository.class);
     
     private final ManagedChannel steamChannel =
-        ManagedChannelBuilder.forAddress("steam-service", Integer.valueOf(System.getenv().get("STEAM_SERVICE_PORT"))).usePlaintext().build();
+        ManagedChannelBuilder.forAddress(System.getenv("STEAM_SERVICE_HOST"), Integer.valueOf(System.getenv().get("STEAM_SERVICE_PORT"))).usePlaintext().build();
 
     private final SteamServiceGrpc.SteamServiceBlockingStub steamStub =
         SteamServiceGrpc.newBlockingStub(steamChannel);
@@ -131,7 +131,7 @@ public class AddUserService extends AddUserServiceImplBase {
             User saved = userRepo.save(new User(username, steamAccountName, steamAccountId, password));
             log.info("Created user {} ({})", saved.getUsername(), saved.getId());
             // 5. Return the new user's information. A brand-new user has no friends.
-            var info = LocomotiveUserInformation.newBuilder().setUsername(saved.getUsername())
+            var info = LocomotiveUserInformation.newBuilder().setUuid(saved.getId().toString()).setUsername(saved.getUsername())
                                 .setSteamAccountName(steamAccountName)
                                 .setSteamAccountId(steamAccountId).build();
 

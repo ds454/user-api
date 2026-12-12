@@ -13,8 +13,8 @@ public class SteamClientConfig {
 
     @Bean(destroyMethod = "shutdown")
     public ManagedChannel steamChannel(
-            @Value("${steam-service.host:localhost}") String host,
-            @Value("${steam-service.port:50051}") int port) {
+            @Value("${STEAM_SERVICE_HOST}") String host,
+            @Value("${STEAM_SERVICE_PORT}") int port) {
         return ManagedChannelBuilder.forAddress(host, port).usePlaintext().build();
     }
 
